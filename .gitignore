@@ -1,0 +1,7 @@
+target/
+.ohmyrust/
+
+# Local tool state, never committed
+.remember/
+.claude/settings.local.json
+screenshots/.claude/

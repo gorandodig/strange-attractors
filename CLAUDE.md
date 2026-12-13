@@ -51,6 +51,8 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 - Use `#[expect(lint, reason = "...")]`, never `#[allow]`; numeric casts go through narrow
   helpers (`to_f32`, `to_px`, `substeps_for`).
 - Errors are `error::AppError`. Don't reintroduce `Box<dyn Error>`; the audit flags it.
+- `unsafe` lives only in `macos.rs` (AppKit) and `win_console.rs` (one Win32 call), each under
+  a module-level `#![expect(unsafe_code, reason = "...")]` with a `// SAFETY:` on every block.
 - `deny.toml` exceptions are documented inline: three permissive GUI-stack licenses, and no
   license check for this unpublished crate. No advisories are ignored; keep it that way.
 
@@ -72,13 +74,15 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 - `packaging/macos/Info.plist` is the one source of the app's macOS identity. `build.rs` embeds
   it in the bare binary's `__TEXT,__info_plist` section, which AppKit reads for an unbundled
   binary; the bundle script copies it into the `.app`. `@VERSION@` comes from `Cargo.toml`.
-  The embedded copy leaves out `CFBundleIconFile`: with it, AppKit treats `target/release/` as
-  the bundle and shows that folder's icon in the About panel. Computer-use can't reach a binary
-  that Launch Services hasn't registered, so check the bare binary's About panel by hand.
+- Outside an `.app`, AppKit's standard About panel shows the Finder icon of the binary's folder
+  and ignores the icon eframe sets. `macos::route_about_item` points the About menu item at
+  its own handler, which passes that icon explicitly. To test it with computer-use, which can't
+  reach an unregistered binary: an `.app` copy without `AppIcon.icns` shows a generic icon
+  through AppKit's path and the Dadras icon through ours.
 - The bundle's About panel also shows `packaging/macos/Credits.html` (the repo link) and the
   copyright line from `NSHumanReadableCopyright`; `LICENSE` ships in every archive.
 - winit names the About/Hide/Quit menu items after the process, not the bundle: that is why
-  `identity::set_process_name` runs before the event loop.
+  `macos::set_process_name` runs before the event loop.
 - `assets/icon.png` (1024 px, rounded square, cut from the Dadras screenshot) is compiled in as
   the window/Dock icon and turned into the `.icns` by the bundle script.
 - Check every target before trusting a lockfile: `cargo check --release --target <t>` needs no

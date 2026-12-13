@@ -35,7 +35,7 @@ pub fn run(opts: WindowOptions) -> Result<(), AppError> {
     let capture_error: Rc<RefCell<Option<String>>> = Rc::default();
     let app_error = Rc::clone(&capture_error);
     #[cfg(target_os = "macos")]
-    identity::set_process_name();
+    crate::macos::set_process_name();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(identity::APP_NAME)
         .with_inner_size([1440.0, 900.0])
@@ -164,6 +164,8 @@ impl AttractorApp {
             .ok_or("eframe started without the wgpu renderer")?;
         gpu::check_support(&render_state.adapter)?;
         gpu::check_limits(&render_state.device.limits())?;
+        #[cfg(target_os = "macos")]
+        crate::macos::route_about_item();
         let sim = GpuSim::new(&render_state.device, render_state.target_format);
         render_state.renderer.write().callback_resources.insert(sim);
         let info = render_state.adapter.get_info();

@@ -121,7 +121,7 @@ build have not been run.
 | Platform | Status | Notes |
 |---|---|---|
 | macOS (Apple Silicon, Intel) | Runs | Metal. One universal `.app`, built for macOS 11 and later; only macOS 27 is tested. |
-| Windows 10/11 (x64) | Should run | DX12 or Vulkan. A console window opens alongside the app, because there is no `windows_subsystem` attribute. ARM64 Windows runs the x64 build under emulation. |
+| Windows 10/11 (x64) | Runs | DX12, Vulkan or OpenGL; tested in a VMware Windows 11 VM. Started from a terminal, the release build prints there, but the prompt returns at once, before the output. ARM64 Windows runs the x64 build under emulation. |
 | Linux (x86-64, ARM64), X11 or Wayland | Headless render tested | Vulkan driver needed (Mesa RADV/ANV, NVIDIA). glibc 2.31 or newer (Debian 11, Ubuntu 20.04). |
 | Browser | Not as-is | The renderer would work on WebGPU, but the app uses `std::fs`, `SystemTime` and `pollster`, and has no web entry point. WebGL2 can't run it. |
 | iOS / Android | No | No mobile entry point; eframe doesn't target iOS. |

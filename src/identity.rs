@@ -33,14 +33,6 @@ pub fn about_footer(ui: &mut Ui, gpu_label: &str) {
     ui.label(dim(gpu_label));
 }
 
-/// winit names the app menu's About, Hide and Quit items after the process, which is the
-/// binary's file name unless set before the event loop starts.
-#[cfg(target_os = "macos")]
-pub fn set_process_name() {
-    use objc2_foundation::{NSProcessInfo, NSString};
-    NSProcessInfo::processInfo().setProcessName(&NSString::from_str(APP_NAME));
-}
-
 #[cfg(test)]
 mod tests {
     use super::ICON_PNG;

@@ -1,5 +1,7 @@
 //! Strange attractors on the GPU: about a million particles integrated with RK4 in a wgpu
 //! compute shader, drawn as glowing trails into an HDR buffer, with live egui controls.
+// No console window next to the app on Windows; see `win_console`.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod attractor;
@@ -9,12 +11,18 @@ mod error;
 mod gpu;
 mod headless;
 mod identity;
+#[cfg(target_os = "macos")]
+mod macos;
 mod palette;
 mod scene;
+#[cfg(windows)]
+mod win_console;
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    win_console::attach_parent_console();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

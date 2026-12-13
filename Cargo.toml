@@ -17,8 +17,14 @@ png = "0.18"
 pollster = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Same version eframe uses; only to set the process name winit builds the app menu from.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+# Same versions eframe uses: the process name and the About item of the app menu (src/macos.rs).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSProcessInfo", "NSString"] }
+
+[target.'cfg(windows)'.dependencies]
+# Attaches the GUI-subsystem release build to the calling terminal (src/win_console.rs).
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
 # Same naga as wgpu 30, so shader validation in tests matches what the GPU path compiles.

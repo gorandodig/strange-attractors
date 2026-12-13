@@ -66,8 +66,10 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 - `scripts/bundle-macos.sh` (`just bundle-macos`) and `scripts/build-cross.sh`
   (`just build-cross`, Docker) write every release archive to `target/dist`.
 - `packaging/macos/Info.plist` is the one source of the app's macOS identity. `build.rs` embeds
-  it in the bare binary's `__TEXT,__info_plist` section, so `cargo run` also gets a proper About
-  panel; the bundle script copies it into the `.app`. `@VERSION@` comes from `Cargo.toml`.
+  it in the bare binary's `__TEXT,__info_plist` section, which AppKit reads for an unbundled
+  binary; the bundle script copies it into the `.app`. `@VERSION@` comes from `Cargo.toml`.
+  Menu and About panel were checked in the `.app` only: computer-use can't reach a binary that
+  Launch Services hasn't registered.
 - winit names the About/Hide/Quit menu items after the process, not the bundle: that is why
   `identity::set_process_name` runs before the event loop.
 - `assets/icon.png` (1024 px, rounded square, cut from the Dadras screenshot) is compiled in as

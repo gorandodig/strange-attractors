@@ -1,5 +1,5 @@
 //! On macOS, embeds `packaging/macos/Info.plist` in the binary's `__TEXT,__info_plist`
-//! section. AppKit reads it as the main bundle's info dictionary when the binary runs outside
+//! section, which AppKit reads as the main bundle's info dictionary when the binary runs outside
 //! an `.app`, so the About panel shows the app's name and version; the bundle copies the same
 //! file.
 

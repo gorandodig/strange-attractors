@@ -106,19 +106,21 @@ Both write to `target/dist`. The cross build runs in a Debian 11 container
 (`packaging/cross/Dockerfile`), so the host needs only Docker; on Apple Silicon, colima's default
 VM is enough. The macOS script needs the `x86_64-apple-darwin` target from rustup.
 
-The macOS app is ad-hoc signed, not notarized. A downloaded copy is blocked on first launch:
-right-click it and choose Open, or run `xattr -dr com.apple.quarantine "Strange attractors.app"`.
+The macOS app is ad-hoc signed, not notarized, so macOS blocks a downloaded copy. Allow it in
+System Settings → Privacy & Security → Open Anyway, or remove the quarantine flag:
+`xattr -dr com.apple.quarantine "Strange attractors.app"`.
 Windows SmartScreen warns about the unsigned `.exe` in the same way.
 
 ## Where it runs
 
-Tested on macOS 27 on an Apple M5 Pro (Metal). The Linux release binaries are tested headless,
+Tested on macOS 27 on an Apple M5 Pro (Metal), natively and as Intel code under Rosetta. The
+Linux release binaries are tested headless,
 on Mesa's software Vulkan (lavapipe) in Debian 12 containers; their window path and the Windows
 build have not been run.
 
 | Platform | Status | Notes |
 |---|---|---|
-| macOS 11+ (Apple Silicon, Intel) | Runs | Metal. One universal `.app`; tested on Apple Silicon only. |
+| macOS (Apple Silicon, Intel) | Runs | Metal. One universal `.app`, built for macOS 11 and later; only macOS 27 is tested. |
 | Windows 10/11 (x64) | Should run | DX12 or Vulkan. A console window opens alongside the app, because there is no `windows_subsystem` attribute. ARM64 Windows runs the x64 build under emulation. |
 | Linux (x86-64, ARM64), X11 or Wayland | Headless render tested | Vulkan driver needed (Mesa RADV/ANV, NVIDIA). glibc 2.31 or newer (Debian 11, Ubuntu 20.04). |
 | Browser | Not as-is | The renderer would work on WebGPU, but the app uses `std::fs`, `SystemTime` and `pollster`, and has no web entry point. WebGL2 can't run it. |

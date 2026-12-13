@@ -16,6 +16,7 @@ use crate::cli::{Capture, WindowOptions};
 use crate::error::AppError;
 use crate::gpu::{self, FrameInputs, GpuSim};
 use crate::headless::write_png;
+use crate::identity;
 use crate::palette::Palette;
 use crate::scene::{
     self, AUTO_ROTATE_RAD_PER_SEC, FrameState, MAX_FRAME_DT, MAX_TRAIL, PARTICLE_CHOICES, Settings,
@@ -33,12 +34,18 @@ pub fn run(opts: WindowOptions) -> Result<(), AppError> {
     // `--capture` reports a failed save after the window has closed.
     let capture_error: Rc<RefCell<Option<String>>> = Rc::default();
     let app_error = Rc::clone(&capture_error);
+    #[cfg(target_os = "macos")]
+    identity::set_process_name();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(identity::APP_NAME)
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([720.0, 480.0]);
+    if let Some(icon) = identity::icon() {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Strange attractors")
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([720.0, 480.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

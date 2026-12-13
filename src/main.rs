@@ -8,6 +8,7 @@ mod cli;
 mod error;
 mod gpu;
 mod headless;
+mod identity;
 mod palette;
 mod scene;
 

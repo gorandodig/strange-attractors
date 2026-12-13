@@ -21,3 +21,11 @@ audit:
   cargo deny check
   cargo audit
   cargo machete
+
+# Universal macOS .app, zipped into target/dist
+bundle-macos:
+  ./scripts/bundle-macos.sh
+
+# Linux (x86-64, ARM64) and Windows (x64) archives into target/dist; needs Docker
+build-cross:
+  ./scripts/build-cross.sh

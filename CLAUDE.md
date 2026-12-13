@@ -8,7 +8,7 @@ drives it. Built on eframe 0.38 / wgpu 30. See README.md for usage and architect
 
 ```sh
 cargo build --release                       # binary: target/release/strange-attractors
-cargo test                                  # 19 tests, no GPU needed (naga validates the WGSL)
+cargo test                                  # 20 tests, no GPU needed (naga validates the WGSL)
 ohmyrust gate --receipt                     # audit, fmt, clippy -D warnings, nextest, deny, machete
 target/release/strange-attractors --screenshot out.png --attractor lorenz   # offscreen render
 target/release/strange-attractors --capture out.png --frames 1200           # real window + timings
@@ -60,6 +60,23 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
   vertex stage, so GL/GLES/WebGL2 adapters are refused at startup (`gpu::check_support`).
 - Not web-ready as is (`std::fs`, `SystemTime`, `pollster`, no web entry point), and no mobile.
 - eframe's default features are needed on Linux: `x11` and `wayland` are what open a window.
+
+## Packaging and releases
+
+- `scripts/bundle-macos.sh` (`just bundle-macos`) and `scripts/build-cross.sh`
+  (`just build-cross`, Docker) write every release archive to `target/dist`.
+- `packaging/macos/Info.plist` is the one source of the app's macOS identity. `build.rs` embeds
+  it in the bare binary's `__TEXT,__info_plist` section, so `cargo run` also gets a proper About
+  panel; the bundle script copies it into the `.app`. `@VERSION@` comes from `Cargo.toml`.
+- winit names the About/Hide/Quit menu items after the process, not the bundle: that is why
+  `identity::set_process_name` runs before the event loop.
+- `assets/icon.png` (1024 px, rounded square, cut from the Dadras screenshot) is compiled in as
+  the window/Dock icon and turned into the `.icns` by the bundle script.
+- Check every target before trusting a lockfile: `cargo check --release --target <t>` needs no
+  linker. A stale `Cargo.lock` once kept `gpu-allocator` on `windows` 0.58 while `wgpu-hal`
+  used 0.62, which broke every Windows build and nothing else.
+- Cross builds use their own target dir (`target/cross`): the container's build scripts are
+  Linux binaries and must not mix with the host's.
 
 ## Measuring frame rate
 

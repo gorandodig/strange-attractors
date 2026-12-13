@@ -43,19 +43,10 @@ pub fn run(opts: WindowOptions) -> Result<(), AppError> {
     if let Some(icon) = identity::icon() {
         viewport = viewport.with_icon(Arc::new(icon));
     }
-    let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    setup.device_descriptor = Arc::new(|adapter| wgpu::DeviceDescriptor {
-        label: Some("egui wgpu device"),
-        required_limits: gpu::required_limits(adapter.get_info().backend),
-        ..Default::default()
-    });
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport,
-        wgpu_options: egui_wgpu::WgpuConfiguration {
-            wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(setup),
-            ..Default::default()
-        },
+        wgpu_options: gpu::wgpu_configuration(),
         ..Default::default()
     };
     eframe::run_native(
@@ -554,11 +545,7 @@ impl AttractorApp {
                     }
                 });
                 ui.separator();
-                ui.label(
-                    RichText::new(&self.gpu_label)
-                        .small()
-                        .color(Color32::from_gray(140)),
-                );
+                identity::about_footer(ui, &self.gpu_label);
             });
     }
 

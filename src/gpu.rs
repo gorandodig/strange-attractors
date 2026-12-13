@@ -102,6 +102,21 @@ pub fn check_support(adapter: &wgpu::Adapter) -> Result<(), String> {
     ))
 }
 
+/// eframe's default wgpu setup, except for the device limits (see [`required_limits`]).
+pub fn wgpu_configuration() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.device_descriptor = std::sync::Arc::new(|adapter| wgpu::DeviceDescriptor {
+        label: Some("egui wgpu device"),
+        required_limits: required_limits(adapter.get_info().backend),
+        ..Default::default()
+    });
+    WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(setup),
+        ..Default::default()
+    }
+}
+
 /// Device limits to request. eframe asks OpenGL adapters for WebGL2 limits, which allow no
 /// storage buffers at all, although desktop GL 4.3 (VMware's virtual GPU, for one) has them.
 pub fn required_limits(backend: wgpu::Backend) -> wgpu::Limits {

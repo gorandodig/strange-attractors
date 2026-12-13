@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -76,6 +77,11 @@ struct SaveTarget {
 #[derive(Debug)]
 struct SimCallback {
     inputs: FrameInputs,
+    /// Counts frames that actually reach the GPU; egui skips painting when the OS gives no
+    /// frame buffer, so this can be far below the number of `ui()` passes.
+    rendered: Arc<AtomicU32>,
+    /// Debug only: counts GPU completions, to measure how many frames are queued.
+    gpu_completed: Option<Arc<AtomicU32>>,
 }
 
 impl egui_wgpu::CallbackTrait for SimCallback {
@@ -89,6 +95,14 @@ impl egui_wgpu::CallbackTrait for SimCallback {
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(sim) = resources.get_mut::<GpuSim>() {
             sim.prepare(device, queue, encoder, &self.inputs);
+            self.rendered.fetch_add(1, Ordering::Relaxed);
+            if let Some(completed) = &self.gpu_completed {
+                // Fires when the GPU finishes the previous submission (the previous frame).
+                let completed = Arc::clone(completed);
+                queue.on_submitted_work_done(move || {
+                    completed.fetch_add(1, Ordering::Relaxed);
+                });
+            }
         }
         Vec::new()
     }
@@ -124,6 +138,9 @@ struct AttractorApp {
     saving: Option<SaveTarget>,
     toast: Option<(String, f64)>,
     stats: FrameStats,
+    rendered: Arc<AtomicU32>,
+    /// `STRANGE_ATTRACTORS_DEBUG_FRAMES=1`: print UI passes vs rendered frames every second.
+    debug_frames: Option<FrameProbe>,
 }
 
 impl AttractorApp {
@@ -159,6 +176,9 @@ impl AttractorApp {
             saving: None,
             toast: None,
             stats: FrameStats::default(),
+            rendered: Arc::default(),
+            debug_frames: std::env::var_os("STRANGE_ATTRACTORS_DEBUG_FRAMES")
+                .map(|_| FrameProbe::default()),
         })
     }
 
@@ -326,7 +346,14 @@ impl AttractorApp {
         let inputs = scene::frame_inputs(&self.settings, &self.camera, &state);
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
-            SimCallback { inputs },
+            SimCallback {
+                inputs,
+                rendered: Arc::clone(&self.rendered),
+                gpu_completed: self
+                    .debug_frames
+                    .as_ref()
+                    .map(|p| Arc::clone(&p.gpu_completed)),
+            },
         ));
         self.overlay(ui, rect, inputs.params.substeps);
     }
@@ -517,6 +544,33 @@ impl AttractorApp {
             });
     }
 
+    fn probe_frames(&mut self, ctx: &egui::Context) {
+        let rendered = self.rendered.load(Ordering::Relaxed);
+        let Some(probe) = &mut self.debug_frames else {
+            return;
+        };
+        let completed = probe.gpu_completed.load(Ordering::Relaxed);
+        let info = ctx.input(|i| i.viewport().clone());
+        let started = *probe.started.get_or_insert_with(Instant::now);
+        let now = started.elapsed().as_secs_f64();
+        probe.ui_passes += 1;
+        if now - probe.second_start >= 1.0 {
+            eprintln!(
+                "t={now:6.1}s ui_passes={:5} rendered={:5} gpu_done={:5} gpu_backlog={:5} occluded={:?} focused={:?}",
+                probe.ui_passes,
+                rendered.wrapping_sub(probe.rendered_at_start),
+                completed.wrapping_sub(probe.completed_at_start),
+                rendered.wrapping_sub(completed),
+                info.occluded,
+                info.focused,
+            );
+            probe.second_start = now;
+            probe.ui_passes = 0;
+            probe.rendered_at_start = rendered;
+            probe.completed_at_start = completed;
+        }
+    }
+
     fn track_fps(&mut self, dt: f32) {
         if dt > 0.0 {
             let fps = 1.0 / dt;
@@ -535,6 +589,7 @@ impl eframe::App for AttractorApp {
         let ctx = ui.ctx().clone();
         let (dt, raw_dt) = ctx.input(|i| (i.stable_dt.min(MAX_FRAME_DT), i.unstable_dt));
         self.track_fps(raw_dt);
+        self.probe_frames(&ctx);
         self.handle_shortcuts(&ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::BLACK))
@@ -556,6 +611,19 @@ impl eframe::App for AttractorApp {
             frame.info().cpu_usage,
         );
     }
+}
+
+/// Per-second counters for `STRANGE_ATTRACTORS_DEBUG_FRAMES`.
+#[derive(Debug, Default)]
+struct FrameProbe {
+    /// Wall clock from the first `ui()` pass.
+    started: Option<Instant>,
+    second_start: f64,
+    ui_passes: u32,
+    rendered_at_start: u32,
+    /// Frames the GPU has finished, counted by `Queue::on_submitted_work_done`.
+    gpu_completed: Arc<AtomicU32>,
+    completed_at_start: u32,
 }
 
 /// Frame timings for `--capture`, which prints a summary when it saves: a built-in benchmark.

@@ -48,6 +48,11 @@ const TAU: f32 = 6.28318530718;
 // A particle further than this (squared, in normalised units) has escaped and is respawned.
 const ESCAPE_RADIUS_SQ: f32 = 36.0;
 const RESPAWN_SALT: u32 = 0xa511e9b3u;
+// A particle slower than this share of the attractor's median speed has settled onto a stable
+// equilibrium (Aizawa has one at (0, 0, -1.105), beside its chaotic attractor). It would never
+// move again, and every such particle lands on the same pixel, where additive blends serialise
+// and the frame cost grows without bound. Recycle it like an escaped one.
+const SETTLED_SPEED: f32 = 1e-3;
 
 fn pcg(v: u32) -> u32 {
     let state = v * 747796405u + 2891336453u;
@@ -151,10 +156,11 @@ fn simulate(@builtin(global_invocation_id) id: vec3<u32>) {
         // Phrased so that NaN also counts as escaped.
         escaped = !(dot(local, local) < ESCAPE_RADIUS_SQ);
     }
-    if escaped {
+    let speed = length(deriv(p));
+    if escaped || speed < SETTLED_SPEED * params.speed_ref {
         particles[i] = vec4(spawn_point(i), 0.0);
     } else {
-        particles[i] = vec4(p, length(deriv(p)));
+        particles[i] = vec4(p, speed);
     }
 }
 

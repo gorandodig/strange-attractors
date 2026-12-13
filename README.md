@@ -46,6 +46,9 @@ cargo run --release -- --capture window.png --frames 600
 - a verdict. A run is marked invalid when the window wasn't on screen, because macOS doesn't
   vsync-pace a hidden window.
 
+`STRANGE_ATTRACTORS_DEBUG_FRAMES=1` prints, once a second, the `ui()` passes, the frames that
+reached the GPU callback, GPU completions, and the window state egui sees.
+
 ## How it works
 
 | File | Role |
@@ -73,7 +76,7 @@ trajectories. A unit test checks those constants against a CPU copy of the shade
 
 ## Checks
 
-`cargo test` runs 18 tests. They parse and validate the WGSL with naga and check the Rust
+`cargo test` runs 19 tests. They parse and validate the WGSL with naga and check the Rust
 `Params` struct field by field against the shader's uniform layout. They also integrate every
 attractor to check it stays bounded, and cover the camera, palettes, settings maths and CLI.
 

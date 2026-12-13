@@ -342,16 +342,31 @@ impl GpuSim {
             return;
         };
         let groups = count.div_ceil(WORKGROUP_SIZE);
+        if reset {
+            // Seeding gets its own submit. The caller's encoder may never run: egui-wgpu
+            // drops a frame's encoder when the OS gives it no surface texture (for example
+            // while the window is still being shown). A lost seed leaves every particle at
+            // the zero-initialised origin, and nothing re-seeds until the next reset.
+            let mut seed = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("seed particles"),
+            });
+            {
+                let mut pass = seed.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("seed particles"),
+                    timestamp_writes: None,
+                });
+                pass.set_bind_group(0, &particles.compute, &[]);
+                pass.set_pipeline(&self.reset_pipeline);
+                pass.dispatch_workgroups(groups, 1, 1);
+            }
+            queue.submit([seed.finish()]);
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("simulate"),
                 timestamp_writes: None,
             });
             pass.set_bind_group(0, &particles.compute, &[]);
-            if reset {
-                pass.set_pipeline(&self.reset_pipeline);
-                pass.dispatch_workgroups(groups, 1, 1);
-            }
             if inputs.simulate {
                 pass.set_pipeline(&self.simulate_pipeline);
                 pass.dispatch_workgroups(groups, 1, 1);

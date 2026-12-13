@@ -8,7 +8,7 @@ drives it. Built on eframe 0.38 / wgpu 30. See README.md for usage and architect
 
 ```sh
 cargo build --release                       # binary: target/release/strange-attractors
-cargo test                                  # 18 tests, no GPU needed (naga validates the WGSL)
+cargo test                                  # 19 tests, no GPU needed (naga validates the WGSL)
 ohmyrust gate --receipt                     # audit, fmt, clippy -D warnings, nextest, deny, machete
 target/release/strange-attractors --screenshot out.png --attractor lorenz   # offscreen render
 target/release/strange-attractors --capture out.png --frames 1200           # real window + timings
@@ -74,29 +74,33 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 - Measured GPU cost at 2880x1800 with no vsync: 0.8 ms (256K particles), 3.35 ms (1M),
   15.1 ms (4M).
 
-## eframe 0.38 slow start on macOS
+## Startup slowness (fixed): two app bugs, exposed by eframe 0.38
 
-Established (2026-12-13, macOS, 120 Hz displays):
-- Same app code, interleaved A/B: eframe 0.31 / wgpu 24 had 0 frames over 50 ms; 0.38 /
-  wgpu 30 had about 287 per run. All of them fell in roughly the first 25 s after launch, at
-  about 15 fps, then it ran at a steady 120 fps.
-- During that phase the time is spent in `get_current_texture`: macOS hands out drawables at
-  about 15 Hz. This app's own cost is under 1 ms CPU and 3.35 ms GPU per frame.
-- Ruled out: eframe's `ControlFlow` change (patched back to Poll, no change); present mode and
-  frame latency (still slow with vsync off); the `system_fonts` feature; surface alpha mode
-  (`Auto` in both); surface reconfiguration (configure only runs at window creation, and
-  `present_with_transaction` stays false).
+Symptom: after launch, either 1000+ fps with crawling particles, or ~13 fps until the first
+re-drop (cloud mode: forever). Root causes, both in this app:
 
-Not established: which release introduced it. A minimal eframe window (no GPU load) was
-built against every release from 0.31.1 to 0.38.0. All of them, 0.31 included, moved
-together between ~119 and ~65 fps as WindowServer load changed. Without GPU load the probe
-can't tell versions apart. To finish the bisect, give the probe a paint callback with
-about 3 ms of GPU work per frame, and run it while WindowServer is quiet. Measure GPU use per
-process from `ioreg -c AGXDeviceUserClient` (`accumulatedGPUTime`).
+1. **The initial seed could be lost.** egui-wgpu 0.38 drops a frame's encoder, including the
+   paint callback's commands, when the OS gives no surface texture. That happens while the
+   window is being shown. `GpuSim` recorded the reset as done when it encoded it, so a lost
+   seed left every particle at the zero-initialised origin. The ~13 fps phase was 1M splats
+   on one pixel. Fix: seeding gets its own `queue.submit` in `GpuSim::prepare`. Rule:
+   **never assume commands encoded in `prepare` run**; anything that must happen exactly once
+   is submitted directly.
+2. **Aizawa has a stable equilibrium at (0, 0, -1.105)** beside its chaotic attractor.
+   Particles from a cloud converge onto it and pile onto one pixel, where additive blends
+   serialise, so the frame cost grew without bound (18 ms and rising at 2,400 frames).
+   Fix: the shader recycles particles slower than `SETTLED_SPEED` × median speed.
 
-In eframe 0.32 and 0.33, `default-features = false` drops wgpu's native backends. Those builds
-then panic at startup ("No wgpu backend feature ... was enabled"). Add a direct `egui-wgpu`
-dependency with default features.
+eframe 0.31 didn't drop those first frames, which is why only 0.38 showed bug 1. Lessons
+from finding it:
+- Splats piling onto few pixels look like a GPU or compositor problem. While the app's GPU
+  share was ~4%, WindowServer's was ~75%.
+- `on_submitted_work_done` only fires on the next submit, so it can't measure GPU busy time.
+  Use per-process GPU time from `ioreg -c AGXDeviceUserClient` (`accumulatedGPUTime`).
+- Reseeding curing it pointed at particle state. Split a reset into its parts (trail clear
+  vs particle seed) to find which one matters.
+- `STRANGE_ATTRACTORS_DEBUG_FRAMES=1` prints `ui()` passes, frames that reached `prepare`,
+  GPU completions and window state, once a second.
 
 ## Working in this environment (Claude Code)
 

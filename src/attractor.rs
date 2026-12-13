@@ -247,6 +247,29 @@ mod tests {
         }
     }
 
+    /// Aizawa has a stable equilibrium at (0, 0, -1.105) beside its chaotic attractor. Particles
+    /// that start in its basin stop dead on one point; the shader recycles anything slower than
+    /// `SETTLED_SPEED` (1e-3) times the median speed, so this must fall below that.
+    #[test]
+    fn aizawa_has_a_stable_point_the_shader_must_recycle() {
+        let attractor = Attractor::Aizawa;
+        let h = f64::from(attractor.spec().rate) / 240.0;
+        let mut p = [0.05, -0.05, -1.2];
+        for _ in 0..20_000 {
+            p = attractor.rk4(p, h);
+        }
+        let [dx, dy, dz] = attractor.derivative(p);
+        let speed = (dx * dx + dy * dy + dz * dz).sqrt();
+        assert!(
+            (p[2] + 1.105).abs() < 0.01 && p[0].abs() < 1e-3 && p[1].abs() < 1e-3,
+            "ended at {p:?}"
+        );
+        assert!(
+            speed < 1e-3 * f64::from(attractor.spec().speed_ref),
+            "speed {speed}"
+        );
+    }
+
     #[test]
     fn kinds_follow_declaration_order() {
         for (i, attractor) in Attractor::ALL.into_iter().enumerate() {

@@ -56,8 +56,12 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 
 ## Portability
 
-- Runs on Metal, Vulkan, DX12 or WebGPU. It needs compute shaders and storage buffers in the
-  vertex stage, so GL/GLES/WebGL2 adapters are refused at startup (`gpu::check_support`).
+- Runs on Metal, Vulkan, DX12, WebGPU or desktop OpenGL 4.3. It needs compute shaders and
+  storage buffers in the vertex stage; `gpu::check_support` refuses adapters without them and
+  `gpu::check_limits` devices created below what the pipelines use.
+- eframe requests WebGL2 limits (no storage buffers) for every GL adapter, which crashed the
+  app in a VMware Windows VM. `gpu::required_limits` replaces them; the Linux container check
+  is `WGPU_BACKEND=gl` under `xvfb-run` with Mesa (llvmpipe).
 - Not web-ready as is (`std::fs`, `SystemTime`, `pollster`, no web entry point), and no mobile.
 - eframe's default features are needed on Linux: `x11` and `wayland` are what open a window.
 

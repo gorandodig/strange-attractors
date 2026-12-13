@@ -102,6 +102,60 @@ pub fn check_support(adapter: &wgpu::Adapter) -> Result<(), String> {
     ))
 }
 
+/// Device limits to request. eframe asks OpenGL adapters for WebGL2 limits, which allow no
+/// storage buffers at all, although desktop GL 4.3 (VMware's virtual GPU, for one) has them.
+pub fn required_limits(backend: wgpu::Backend) -> wgpu::Limits {
+    let base = match backend {
+        wgpu::Backend::Gl => wgpu::Limits::downlevel_defaults(),
+        _ => wgpu::Limits::default(),
+    };
+    // eframe's own choice: a surface-sized depth buffer on 4K+ displays.
+    wgpu::Limits {
+        max_texture_dimension_2d: 8192,
+        ..base
+    }
+}
+
+/// Fails with a readable message when a device's limits are below what the pipelines use;
+/// wgpu would otherwise report it by panicking during pipeline creation.
+pub fn check_limits(limits: &wgpu::Limits) -> Result<(), String> {
+    let max_particles = u64::from(crate::scene::MAX_PARTICLES);
+    let workgroup = u64::from(WORKGROUP_SIZE);
+    let needs = [
+        (
+            "storage buffers per shader stage",
+            u64::from(limits.max_storage_buffers_per_shader_stage),
+            1,
+        ),
+        (
+            "compute invocations per workgroup",
+            u64::from(limits.max_compute_invocations_per_workgroup),
+            workgroup,
+        ),
+        (
+            "compute workgroup width",
+            u64::from(limits.max_compute_workgroup_size_x),
+            workgroup,
+        ),
+        (
+            "compute workgroups per dimension",
+            u64::from(limits.max_compute_workgroups_per_dimension),
+            max_particles.div_ceil(workgroup),
+        ),
+        (
+            "storage buffer binding size",
+            limits.max_storage_buffer_binding_size,
+            max_particles * PARTICLE_STRIDE,
+        ),
+    ];
+    match needs.iter().find(|(_, have, need)| have < need) {
+        None => Ok(()),
+        Some((name, have, need)) => Err(format!(
+            "the GPU device allows {have} {name}, Strange attractors needs {need}"
+        )),
+    }
+}
+
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -511,6 +565,28 @@ impl GpuSim {
 mod tests {
     use super::*;
     use std::mem::offset_of;
+
+    #[test]
+    fn requested_limits_cover_the_pipelines_on_every_backend() {
+        for backend in [
+            wgpu::Backend::Vulkan,
+            wgpu::Backend::Metal,
+            wgpu::Backend::Dx12,
+            wgpu::Backend::Gl,
+            wgpu::Backend::BrowserWebGpu,
+        ] {
+            if let Err(err) = check_limits(&required_limits(backend)) {
+                panic!("{backend:?}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn webgl2_limits_are_refused_with_a_message() {
+        // What eframe requests for GL adapters by default; it crashed the app in a VM.
+        let err = check_limits(&wgpu::Limits::downlevel_webgl2_defaults());
+        assert!(err.is_err_and(|e| e.contains("storage buffers per shader stage")));
+    }
 
     fn parse_and_validate() -> naga::Module {
         let module = naga::front::wgsl::parse_str(SHADER_SOURCE).unwrap_or_else(|e| {

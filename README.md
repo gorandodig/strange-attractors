@@ -127,9 +127,9 @@ build have not been run.
 | iOS / Android | No | No mobile entry point; eframe doesn't target iOS. |
 
 The GPU must support **compute shaders and storage buffers in the vertex stage**: Vulkan, Metal
-or DX12 class hardware from roughly 2015 on. OpenGL / GLES-only adapters fail; that includes
-old GPUs, many VMs without GPU passthrough, and the Raspberry Pi's GL driver. The app checks
-this at startup and says so, rather than panicking. Default limits cover 4M particles (a
+or DX12 class hardware from roughly 2015 on, or desktop OpenGL 4.3 (VMware's virtual GPU, Mesa).
+WebGL2 and GLES 3.0 adapters fail, which includes the Raspberry Pi's GL driver. The app checks
+the adapter and the device limits at startup and says so, rather than panicking. Default limits cover 4M particles (a
 64 MB storage buffer), and the HDR target is capped at the device's maximum texture size
 (8192 px by default).
 

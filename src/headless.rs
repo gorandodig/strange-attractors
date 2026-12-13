@@ -32,12 +32,13 @@ pub fn render_to_png(opts: &ScreenshotOptions) -> Result<(), AppError> {
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("screenshot"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        required_limits: gpu::required_limits(adapter.get_info().backend),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
     }))
     .map_err(|err| error::gpu("creating the GPU device", err))?;
+    gpu::check_limits(&device.limits()).map_err(AppError::Gpu)?;
 
     let [width, height] = opts.size;
     let target = device.create_texture(&wgpu::TextureDescriptor {

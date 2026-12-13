@@ -14,7 +14,7 @@ bytemuck = { version = "1", features = ["derive"] }
 eframe = "0.38"
 glam = "0.30"
 png = "0.18"
-pollster = "0.4"
+pollster = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Same versions eframe uses: the process name and the About item of the app menu (src/macos.rs).

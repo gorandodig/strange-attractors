@@ -53,6 +53,9 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 - Errors are `error::AppError`. Don't reintroduce `Box<dyn Error>`; the audit flags it.
 - `unsafe` lives only in `macos.rs` (AppKit) and `win_console.rs` (one Win32 call), each under
   a module-level `#![expect(unsafe_code, reason = "...")]` with a `// SAFETY:` on every block.
+  Miri can't run FFI, so the gate receipt stays tainted ("unverified unsafe blocks"); each
+  claim was instead checked against the objc2-app-kit and windows-sys contracts by an
+  independent read-only review. Repeat that review whenever these blocks change.
 - `deny.toml` exceptions are documented inline: three permissive GUI-stack licenses, and no
   license check for this unpublished crate. No advisories are ignored; keep it that way.
 

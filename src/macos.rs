@@ -86,8 +86,9 @@ pub fn route_about_item() {
     };
     ABOUT_TARGET.with(|cell| {
         let target: &AnyObject = cell.get_or_init(|| AboutTarget::new(mtm));
-        // SAFETY: the target outlives the menu item (it lives in ABOUT_TARGET until exit) and
-        // implements `showAbout:`, the action set next.
+        // SAFETY: both setters only need correctly typed arguments: the target is any object
+        // (a weak property, kept alive by ABOUT_TARGET), and `sel!` yields a valid selector,
+        // one that AboutTarget implements.
         unsafe {
             about.setTarget(Some(target));
             about.setAction(Some(sel!(showAbout:)));

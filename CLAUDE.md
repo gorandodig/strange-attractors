@@ -68,8 +68,11 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
 - `packaging/macos/Info.plist` is the one source of the app's macOS identity. `build.rs` embeds
   it in the bare binary's `__TEXT,__info_plist` section, which AppKit reads for an unbundled
   binary; the bundle script copies it into the `.app`. `@VERSION@` comes from `Cargo.toml`.
-  Menu and About panel were checked in the `.app` only: computer-use can't reach a binary that
-  Launch Services hasn't registered.
+  The embedded copy leaves out `CFBundleIconFile`: with it, AppKit treats `target/release/` as
+  the bundle and shows that folder's icon in the About panel. Computer-use can't reach a binary
+  that Launch Services hasn't registered, so check the bare binary's About panel by hand.
+- The bundle's About panel also shows `packaging/macos/Credits.html` (the repo link) and the
+  copyright line from `NSHumanReadableCopyright`; `LICENSE` ships in every archive.
 - winit names the About/Hide/Quit menu items after the process, not the bundle: that is why
   `identity::set_process_name` runs before the event loop.
 - `assets/icon.png` (1024 px, rounded square, cut from the Dadras screenshot) is compiled in as

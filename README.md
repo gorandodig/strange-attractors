@@ -18,9 +18,9 @@ that collapses onto the attractor instead.
 | | | |
 |---|---|---|
 | ![Aizawa](screenshots/aizawa.png) | ![Lorenz](screenshots/lorenz.png) | ![Thomas](screenshots/thomas.png) |
-| **Aizawa** `--frames 4200` | **Lorenz** `--frames 600 --palette ember` | **Thomas** `--frames 4200 --palette aurora` |
+| **Aizawa** `--frames 4200` | **Lorenz** `--frames 600 --palette ember` | **Thomas** `--frames 1800 --spawn cloud --palette ember` |
 | ![Halvorsen](screenshots/halvorsen.png) | ![Dadras](screenshots/dadras.png) | ![Rössler](screenshots/rossler.png) |
-| **Halvorsen** `--frames 1800 --spawn cloud --palette ice` | **Dadras** `--frames 4200 --palette ember` | **Rössler** `--frames 4200` |
+| **Halvorsen** `--frames 900 --spawn cloud --palette ember` | **Dadras** `--frames 4200 --palette ember` | **Rössler** `--frames 4200` |
 
 Each image is `--screenshot <png> --size 1600x1000 --attractor <name>` plus the flags shown.
 

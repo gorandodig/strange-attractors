@@ -6,12 +6,23 @@ window is egui on wgpu, with live controls in a floating panel.
 
 ![The default launch: Aizawa, ink-drop mode](screenshots/window.png)
 
-Six attractors are built in: Lorenz, Aizawa, Thomas, Halvorsen, Dadras and Rössler
-(`screenshots/` has one PNG of each). By default every particle starts as a single tiny
-**ink drop**; sensitive dependence on initial conditions stretches and folds it into filaments
-across the attractor. In the window the drop is released again every 20 s
-(the **Re-drop** slider; 0 turns it off), because a fully mixed attractor is less striking than one
-being spread. **Scatter** starts the particles as a cloud that collapses onto the attractor instead.
+Six attractors are built in: Lorenz, Aizawa, Thomas, Halvorsen, Dadras and Rössler. By
+default every particle starts as a single tiny **ink drop**; sensitive dependence on initial
+conditions stretches and folds it into filaments across the attractor. In the window the drop
+is released again every 20 s (the **Re-drop** slider; 0 turns it off), because a fully mixed
+attractor is less striking than one being spread. **Scatter** starts the particles as a cloud
+that collapses onto the attractor instead.
+
+## Gallery
+
+| | | |
+|---|---|---|
+| ![Aizawa](screenshots/aizawa.png) | ![Lorenz](screenshots/lorenz.png) | ![Thomas](screenshots/thomas.png) |
+| **Aizawa** `--frames 4200` | **Lorenz** `--frames 600 --palette ember` | **Thomas** `--frames 4200 --palette aurora` |
+| ![Halvorsen](screenshots/halvorsen.png) | ![Dadras](screenshots/dadras.png) | ![Rössler](screenshots/rossler.png) |
+| **Halvorsen** `--frames 1800 --spawn cloud --palette ice` | **Dadras** `--frames 4200 --palette ember` | **Rössler** `--frames 4200` |
+
+Each image is `--screenshot <png> --size 1600x1000 --attractor <name>` plus the flags shown.
 
 ## Run
 
@@ -80,15 +91,7 @@ trajectories. A unit test checks those constants against a CPU copy of the shade
 `Params` struct field by field against the shader's uniform layout. They also integrate every
 attractor to check it stays bounded, and cover the camera, palettes, settings maths and CLI.
 
-The project was scaffolded with `ohmyrust new egui` and uses its strict lints: no
-`unwrap`/`expect`/`panic` outside tests, no `unsafe`, and reasons on every lint expectation.
-Errors are a concrete `AppError` enum; no audit rule is waived.
-`ohmyrust gate` passes every step: audit, fmt, clippy (`-D warnings`), nextest, `cargo deny`
-and `cargo machete`. Its receipt is untainted.
-`deny.toml` makes two exceptions, both documented inline: it allows three permissive licenses
-used by the GUI stack (BSL-1.0, OFL-1.1, Ubuntu-font-1.0), and it skips the license check for
-this unpublished crate. No security advisories are ignored. `cargo audit` reports none, and
-lists only unmaintained-crate warnings deep in egui's dependencies.
+The project was scaffolded with `ohmyrust new egui` and uses its strict lints.
 
 Built on eframe 0.38 / egui 0.38 / wgpu 30, which needs Rust 1.95 or newer.
 

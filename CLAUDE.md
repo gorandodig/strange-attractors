@@ -101,13 +101,3 @@ from finding it:
   vs particle seed) to find which one matters.
 - `STRANGE_ATTRACTORS_DEBUG_FRAMES=1` prints `ui()` passes, frames that reached `prepare`,
   GPU completions and window state, once a second.
-
-## Working in this environment (Claude Code)
-
-- The sandbox blocks writes to `~/.cargo` and has no GPU: run `cargo` with network/registry
-  access, and any `--screenshot` or `--capture`, outside the sandbox. Opening the window
-  shows it on the user's screen.
-- The toolchain is MacPorts Rust (no rustup), with only the `aarch64-apple-darwin` standard
-  library installed, so other targets can't be cross-checked locally. `sed` on PATH is GNU sed.
-- Use absolute paths, never `$TMPDIR`, in any command that deletes files; `$TMPDIR` differs
-  between sandboxed and unsandboxed shells.

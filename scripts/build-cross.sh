@@ -26,7 +26,7 @@ for target in "${targets[@]}"; do
   stage="$dist/$name"
   rm -rf "$stage"
   mkdir -p "$stage"
-  cp README.md "$stage/"
+  cp README.md LICENSE "$stage/"
   case "$target" in
     *windows*)
       cp "$root/target/cross/$target/release/strange-attractors.exe" "$stage/"

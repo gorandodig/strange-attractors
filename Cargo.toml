@@ -3,6 +3,8 @@ name = "strange-attractors"
 version = "0.1.0"
 edition = "2024"
 description = "Strange attractors: a GPU particle visualiser (eframe + wgpu compute)"
+license = "MIT"
+repository = "https://github.com/gorandodig/strange-attractors"
 publish = false
 
 [dependencies]

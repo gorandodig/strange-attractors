@@ -135,3 +135,7 @@ this at startup and says so, rather than panicking. Default limits cover 4M part
 
 `--screenshot` needs no display, only a GPU adapter. A headless CI machine with a software
 Vulkan driver (lavapipe) or Windows WARP should work, slowly.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

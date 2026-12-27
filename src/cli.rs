@@ -3,10 +3,16 @@
 use std::path::PathBuf;
 
 use crate::attractor::Attractor;
+use crate::error::AppError;
+use crate::gpu::MAX_TEXTURE_SIDE;
 use crate::palette::Palette;
 use crate::scene::{MAX_PARTICLES, MIN_PARTICLES, Settings, Spawn};
 
-pub const USAGE: &str = "\
+/// The `--help` text. Names and limits come from the code, so the list cannot go stale.
+pub fn usage() -> String {
+    let defaults = Settings::default();
+    format!(
+        "\
 Strange attractors on the GPU: about a million particles integrated by a wgpu compute shader.
 
 USAGE:
@@ -16,17 +22,25 @@ USAGE:
                                                      frame timings, exit
 
 OPTIONS:
-    --attractor <NAME>    lorenz, aizawa (default), thomas, halvorsen, dadras, rossler
-    --palette <NAME>      nebula (default), ember, aurora, ice
+    --attractor <NAME>    {attractors} (default {attractor})
+    --palette <NAME>      {palettes} (default {palette})
     --spawn <MODE>        drop (default): one ink drop that chaos spreads; cloud: fill the space
-    --particles <N>       1024 to 4194304 (default 1048576)
+    --particles <N>       {MIN_PARTICLES} to {MAX_PARTICLES} (default {particles})
     --frames <N>          frames before --screenshot or --capture saves (default 600)
     --size <WxH>          --screenshot size in pixels (default 1600x1000)
     -h, --help            print this help
 
 WINDOW CONTROLS:
     drag to orbit, scroll or pinch to zoom, Space pause, R reseed, D drop, C cloud, A auto-rotate,
-    P next palette, 1-6 choose the attractor, S save a PNG, H hide the panel";
+    P next palette, 1-{count} choose the attractor, S save a PNG, H hide the panel",
+        attractors = Attractor::names(),
+        attractor = defaults.attractor.slug(),
+        palettes = Palette::names(),
+        palette = defaults.palette.name().to_lowercase(),
+        particles = defaults.particle_count,
+        count = Attractor::ALL.len(),
+    )
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
@@ -56,7 +70,7 @@ pub struct ScreenshotOptions {
     pub frames: u32,
 }
 
-pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, AppError> {
     let mut settings = Settings::default();
     let mut screenshot = None;
     let mut capture = None;
@@ -65,7 +79,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
 
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
-        let mut value = || args.next().ok_or_else(|| format!("`{flag}` needs a value"));
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| AppError::Usage(format!("`{flag}` needs a value")))
+        };
         match flag.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "--screenshot" => screenshot = Some(PathBuf::from(value()?)),
@@ -73,25 +90,27 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             "--attractor" => {
                 let name = value()?;
                 settings.attractor = Attractor::from_name(&name).ok_or_else(|| {
-                    format!(
+                    AppError::Usage(format!(
                         "unknown attractor `{name}`; expected one of {}",
                         Attractor::names()
-                    )
+                    ))
                 })?;
             }
             "--palette" => {
                 let name = value()?;
                 settings.palette = Palette::from_name(&name).ok_or_else(|| {
-                    format!(
+                    AppError::Usage(format!(
                         "unknown palette `{name}`; expected one of {}",
                         Palette::names()
-                    )
+                    ))
                 })?;
             }
             "--spawn" => {
                 let name = value()?;
                 settings.spawn = Spawn::from_name(&name).ok_or_else(|| {
-                    format!("unknown spawn mode `{name}`; expected drop or cloud")
+                    AppError::Usage(format!(
+                        "unknown spawn mode `{name}`; expected drop or cloud"
+                    ))
                 })?;
             }
             "--particles" => {
@@ -100,13 +119,19 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             }
             "--frames" => frames = parse_in_range(&value()?, "--frames", 1, 100_000)?,
             "--size" => size = parse_size(&value()?)?,
-            other => return Err(format!("unknown argument `{other}`; see --help")),
+            other => {
+                return Err(AppError::Usage(format!(
+                    "unknown argument `{other}`; see --help"
+                )));
+            }
         }
     }
 
     Ok(match (screenshot, capture) {
         (Some(_), Some(_)) => {
-            return Err("use either --screenshot or --capture, not both".to_owned());
+            return Err(AppError::Usage(
+                "use either --screenshot or --capture, not both".to_owned(),
+            ));
         }
         (Some(path), None) => Command::Screenshot(ScreenshotOptions {
             path,
@@ -124,22 +149,22 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     })
 }
 
-fn parse_in_range(text: &str, flag: &str, min: u32, max: u32) -> Result<u32, String> {
+fn parse_in_range(text: &str, flag: &str, min: u32, max: u32) -> Result<u32, AppError> {
     match text.parse::<u32>() {
         Ok(n) if (min..=max).contains(&n) => Ok(n),
-        _ => Err(format!(
+        _ => Err(AppError::Usage(format!(
             "`{flag}` must be a whole number from {min} to {max}, got `{text}`"
-        )),
+        ))),
     }
 }
 
-fn parse_size(text: &str) -> Result<[u32; 2], String> {
-    let (w, h) = text
-        .split_once(['x', 'X'])
-        .ok_or_else(|| format!("`--size` must look like 1600x1000, got `{text}`"))?;
+fn parse_size(text: &str) -> Result<[u32; 2], AppError> {
+    let (w, h) = text.split_once(['x', 'X']).ok_or_else(|| {
+        AppError::Usage(format!("`--size` must look like 1600x1000, got `{text}`"))
+    })?;
     Ok([
-        parse_in_range(w, "--size width", 16, 8192)?,
-        parse_in_range(h, "--size height", 16, 8192)?,
+        parse_in_range(w, "--size width", 16, MAX_TEXTURE_SIDE)?,
+        parse_in_range(h, "--size height", 16, MAX_TEXTURE_SIDE)?,
     ])
 }
 
@@ -148,15 +173,15 @@ fn parse_size(text: &str) -> Result<[u32; 2], String> {
 mod tests {
     use super::*;
 
-    fn run(args: &[&str]) -> Result<Command, String> {
+    fn run(args: &[&str]) -> Result<Command, AppError> {
         parse(args.iter().map(|s| (*s).to_owned()))
     }
 
     #[test]
     fn no_arguments_opens_the_window_with_defaults() {
         assert_eq!(
-            run(&[]),
-            Ok(Command::Window(WindowOptions {
+            run(&[]).ok(),
+            Some(Command::Window(WindowOptions {
                 settings: Settings::default(),
                 capture: None
             }))

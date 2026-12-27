@@ -140,19 +140,22 @@ impl Attractor {
 
     /// Case-insensitive lookup by name; `rossler` also matches `Rössler`.
     pub fn from_name(name: &str) -> Option<Self> {
-        let wanted = name.to_lowercase().replace('ö', "o");
-        Self::ALL
-            .into_iter()
-            .find(|a| a.spec().name.to_lowercase().replace('ö', "o") == wanted)
+        let wanted = slug(name);
+        Self::ALL.into_iter().find(|a| a.slug() == wanted)
     }
 
     pub fn names() -> String {
-        Self::ALL
-            .iter()
-            .map(|a| a.spec().name.to_lowercase().replace('ö', "o"))
-            .collect::<Vec<_>>()
-            .join(", ")
+        Self::ALL.map(Self::slug).join(", ")
     }
+
+    /// The name as typed on the command line.
+    pub fn slug(self) -> String {
+        slug(self.spec().name)
+    }
+}
+
+fn slug(name: &str) -> String {
+    name.to_lowercase().replace('ö', "o")
 }
 
 #[cfg(test)]
@@ -244,6 +247,38 @@ mod tests {
                     spec.name
                 );
             }
+        }
+    }
+
+    /// `speed_ref` is the median speed on the attractor, measured over many trajectories. One
+    /// long trajectory should agree roughly.
+    #[test]
+    fn speed_ref_is_near_the_median_speed() {
+        for attractor in Attractor::ALL {
+            let spec = attractor.spec();
+            let h = f64::from(spec.rate) / 240.0;
+            let mut p = spec.drop.map(f64::from);
+            let mut speeds = Vec::new();
+            for step in 0..200_000 {
+                p = attractor.rk4(p, h);
+                if step > 5_000 {
+                    speeds.push(
+                        attractor
+                            .derivative(p)
+                            .iter()
+                            .map(|v| v * v)
+                            .sum::<f64>()
+                            .sqrt(),
+                    );
+                }
+            }
+            speeds.sort_by(f64::total_cmp);
+            let ratio = speeds[speeds.len() / 2] / f64::from(spec.speed_ref);
+            assert!(
+                (0.85..1.15).contains(&ratio),
+                "{}: ratio {ratio:.3}",
+                spec.name
+            );
         }
     }
 

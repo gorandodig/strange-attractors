@@ -15,6 +15,7 @@ mod identity;
 mod macos;
 mod palette;
 mod scene;
+mod stats;
 #[cfg(windows)]
 mod win_console;
 
@@ -33,9 +34,9 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), error::AppError> {
-    match cli::parse(std::env::args().skip(1)).map_err(error::AppError::Usage)? {
+    match cli::parse(std::env::args().skip(1))? {
         cli::Command::Help => {
-            println!("{}", cli::USAGE);
+            println!("{}", cli::usage());
             Ok(())
         }
         cli::Command::Screenshot(opts) => headless::render_to_png(&opts),

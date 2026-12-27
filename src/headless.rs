@@ -28,7 +28,7 @@ pub fn render_to_png(opts: &ScreenshotOptions) -> Result<(), AppError> {
         apply_limit_buckets: false,
     }))
     .map_err(|err| error::gpu("no GPU adapter available", err))?;
-    gpu::check_support(&adapter).map_err(AppError::Gpu)?;
+    gpu::check_support(&adapter)?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("screenshot"),
         required_features: wgpu::Features::empty(),
@@ -38,7 +38,7 @@ pub fn render_to_png(opts: &ScreenshotOptions) -> Result<(), AppError> {
         trace: wgpu::Trace::Off,
     }))
     .map_err(|err| error::gpu("creating the GPU device", err))?;
-    gpu::check_limits(&device.limits()).map_err(AppError::Gpu)?;
+    gpu::check_limits(&device.limits())?;
 
     let [width, height] = opts.size;
     let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -147,9 +147,9 @@ pub fn render_to_png(opts: &ScreenshotOptions) -> Result<(), AppError> {
     let mapped = slice
         .get_mapped_range()
         .map_err(|err| error::gpu("reading the frame", err))?;
-    let mut pixels = Vec::with_capacity((unpadded_row * height) as usize);
-    for row in mapped.chunks_exact(padded_row as usize) {
-        pixels.extend_from_slice(&row[..unpadded_row as usize]);
+    let mut pixels = Vec::with_capacity(to_usize(unpadded_row * height));
+    for row in mapped.chunks_exact(to_usize(padded_row)) {
+        pixels.extend_from_slice(&row[..to_usize(unpadded_row)]);
     }
     drop(mapped);
     readback.unmap();
@@ -179,6 +179,11 @@ pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()
     writer.write_image_data(rgba)?;
     writer.finish()?;
     Ok(())
+}
+
+/// Lossless on every target wgpu supports: they are 32-bit or wider.
+fn to_usize(v: u32) -> usize {
+    v as usize
 }
 
 fn wait(device: &wgpu::Device) -> Result<(), AppError> {

@@ -54,7 +54,14 @@ impl From<png::EncodingError> for AppError {
 
 impl From<eframe::Error> for AppError {
     fn from(err: eframe::Error) -> Self {
-        Self::Window(err)
+        // The app's own start-up errors come back boxed; report those as what they are.
+        match err {
+            eframe::Error::AppCreation(inner) => match inner.downcast::<Self>() {
+                Ok(own) => *own,
+                Err(other) => Self::Window(eframe::Error::AppCreation(other)),
+            },
+            other => Self::Window(other),
+        }
     }
 }
 
@@ -67,6 +74,15 @@ pub fn gpu(step: &str, err: impl fmt::Display) -> AppError {
 mod tests {
     use super::*;
     use std::error::Error;
+
+    #[test]
+    fn startup_errors_survive_the_trip_through_eframe() {
+        let boxed = eframe::Error::AppCreation(Box::new(AppError::Gpu("too old".to_owned())));
+        assert!(matches!(AppError::from(boxed), AppError::Gpu(m) if m == "too old"));
+
+        let foreign = eframe::Error::AppCreation("other".into());
+        assert!(matches!(AppError::from(foreign), AppError::Window(_)));
+    }
 
     #[test]
     fn messages_and_sources() {

@@ -19,6 +19,8 @@ pub const MAX_TRAIL: f32 = 0.95;
 
 /// Splat brightness at the reference particle count and resolution.
 const BASE_INTENSITY: f32 = 0.14;
+/// Faintest splat, at brightness 1, that Rgba16Float still adds accurately onto a bright pixel.
+const MIN_SPLAT: f32 = 0.008;
 const REFERENCE_PARTICLES: f32 = 1_048_576.0;
 const REFERENCE_PIXELS: f32 = 1920.0 * 1080.0;
 /// Faint linear-light glow behind the attractor.
@@ -60,7 +62,7 @@ pub struct Settings {
     pub brightness: f32,
     pub exposure: f32,
     /// Share of particles re-injected at the spawn point per frame.
-    pub respawn: f32,
+    pub inject: f32,
 }
 
 impl Default for Settings {
@@ -74,7 +76,7 @@ impl Default for Settings {
             trail: 0.85,
             brightness: 1.0,
             exposure: 1.0,
-            respawn: 0.0003,
+            inject: 0.0003,
         }
     }
 }
@@ -102,11 +104,12 @@ pub fn frame_inputs(settings: &Settings, camera: &OrbitCamera, state: &FrameStat
     let substeps = substeps_for(settings.speed);
     let sim_time = spec.rate * settings.speed.max(0.0) * state.dt.clamp(0.0, MAX_FRAME_DT);
     // Keep the image equally bright whatever the particle count, resolution and trail length.
-    let intensity = BASE_INTENSITY
-        * settings.brightness
+    let per_particle = BASE_INTENSITY
         * (REFERENCE_PARTICLES / to_f32(count))
         * (pixels / REFERENCE_PIXELS)
         * (1.0 - trail);
+    let (splat, draw_share) = splat_for(per_particle);
+    let intensity = splat * settings.brightness;
 
     let [a, b, c, d] = settings.palette.coeffs();
     let rgb = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
@@ -140,14 +143,14 @@ pub fn frame_inputs(settings: &Settings, camera: &OrbitCamera, state: &FrameStat
         kind: settings.attractor.kind(),
         count,
         seed: state.frame,
-        respawn: settings.respawn.clamp(0.0, 1.0),
+        inject: settings.inject.clamp(0.0, 1.0),
         intensity,
         speed_ref: spec.speed_ref,
         exposure: settings.exposure,
         // Filled in by `GpuSim`, which knows the target format.
         encode_srgb: 0,
+        draw_share,
         pad0: 0,
-        pad1: 0,
     };
     FrameInputs {
         size_px: state.size_px,
@@ -156,6 +159,14 @@ pub fn frame_inputs(settings: &Settings, camera: &OrbitCamera, state: &FrameStat
         reset_generation: state.reset_generation,
         simulate: state.simulate,
     }
+}
+
+/// Splat intensity, and the share of particles to draw each frame. Many particles on a small
+/// target would make each splat too faint for Rgba16Float to add onto a bright pixel, dimming
+/// the highlights; drawing a random share of them, each brighter, gives the same average light.
+fn splat_for(per_particle: f32) -> (f32, f32) {
+    let splat = per_particle.max(MIN_SPLAT);
+    (splat, per_particle / splat)
 }
 
 /// RK4 substeps per frame: four at normal speed, more when sped up, so the step stays small.
@@ -205,15 +216,25 @@ mod tests {
     #[test]
     fn brightness_is_independent_of_particle_count() {
         let camera = OrbitCamera::default();
-        let one = frame_inputs(&Settings::default(), &camera, &state())
-            .params
-            .intensity;
+        let light = |settings: &Settings| {
+            let p = frame_inputs(settings, &camera, &state()).params;
+            p.intensity * p.draw_share
+        };
+        let one = light(&Settings::default());
         let doubled = Settings {
             particle_count: 1 << 21,
             ..Settings::default()
         };
-        let two = frame_inputs(&doubled, &camera, &state()).params.intensity;
+        let two = light(&doubled);
         assert!((one - 2.0 * two).abs() < 1e-6);
+    }
+
+    #[test]
+    fn faint_splats_are_drawn_brighter_and_less_often() {
+        let (splat, share) = splat_for(MIN_SPLAT / 4.0);
+        assert!((splat - MIN_SPLAT).abs() < 1e-9);
+        assert!((share - 0.25).abs() < 1e-6);
+        assert_eq!(splat_for(MIN_SPLAT * 2.0), (MIN_SPLAT * 2.0, 1.0));
     }
 
     #[test]

@@ -22,12 +22,29 @@ use crate::scene::{
     self, AUTO_ROTATE_RAD_PER_SEC, FrameState, MAX_FRAME_DT, MAX_TRAIL, PARTICLE_CHOICES, Settings,
     Spawn, to_f32,
 };
+use crate::stats::{FrameProbe, FrameSample, FrameStats};
 
 /// How long the "saved ..." note stays on screen, in seconds.
 const TOAST_SECONDS: f64 = 3.0;
 /// In ink-drop mode the drop is released again this often, because a fully mixed attractor
 /// is less striking than one being spread. 0 turns it off.
 const DEFAULT_REDROP_SECONDS: f32 = 20.0;
+/// Number keys that choose an attractor, in [`Attractor::ALL`] order.
+const ATTRACTOR_KEYS: [Key; 9] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+];
+const _: () = assert!(
+    Attractor::ALL.len() <= ATTRACTOR_KEYS.len(),
+    "every attractor needs a number key"
+);
 
 pub fn run(opts: WindowOptions) -> Result<(), AppError> {
     let WindowOptions { settings, capture } = opts;
@@ -135,7 +152,7 @@ struct AttractorApp {
     paused: bool,
     show_controls: bool,
     reset_generation: u64,
-    /// Seconds simulated since the particles were last seeded.
+    /// Wall-clock seconds since the particles were last seeded, not counting pauses.
     since_seed: f32,
     redrop_seconds: f32,
     frame: u32,
@@ -157,11 +174,11 @@ impl AttractorApp {
         settings: Settings,
         auto_capture: Option<Capture>,
         capture_error: Rc<RefCell<Option<String>>>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, AppError> {
         let render_state = cc
             .wgpu_render_state
             .as_ref()
-            .ok_or("eframe started without the wgpu renderer")?;
+            .ok_or_else(|| AppError::Gpu("eframe started without the wgpu renderer".to_owned()))?;
         gpu::check_support(&render_state.adapter)?;
         gpu::check_limits(&render_state.device.limits())?;
         #[cfg(target_os = "macos")]
@@ -205,7 +222,7 @@ impl AttractorApp {
         self.since_seed = 0.0;
     }
 
-    fn respawn_as(&mut self, spawn: Spawn) {
+    fn release_as(&mut self, spawn: Spawn) {
         self.settings.spawn = spawn;
         self.reseed();
     }
@@ -262,54 +279,30 @@ impl AttractorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let digits = [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Num4,
-            Key::Num5,
-            Key::Num6,
-        ];
-        let (drop, cloud, save) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::D),
-                i.key_pressed(Key::C),
-                i.key_pressed(Key::S),
-            )
-        });
-        if save {
+        let pressed = |key| ctx.input(|i| i.key_pressed(key));
+        if pressed(Key::S) {
             self.save_png(ctx);
         }
-        let (pause, hide, reseed, rotate, palette, chosen) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::Space),
-                i.key_pressed(Key::H),
-                i.key_pressed(Key::R),
-                i.key_pressed(Key::A),
-                i.key_pressed(Key::P),
-                digits
-                    .iter()
-                    .zip(Attractor::ALL)
-                    .find(|(key, _)| i.key_pressed(**key))
-                    .map(|(_, a)| a),
-            )
-        });
-        self.paused ^= pause;
-        self.show_controls ^= hide;
-        self.auto_rotate ^= rotate;
-        if reseed {
+        self.paused ^= pressed(Key::Space);
+        self.show_controls ^= pressed(Key::H);
+        self.auto_rotate ^= pressed(Key::A);
+        if pressed(Key::R) {
             self.reseed();
         }
-        if drop {
-            self.respawn_as(Spawn::Drop);
+        if pressed(Key::D) {
+            self.release_as(Spawn::Drop);
         }
-        if cloud {
-            self.respawn_as(Spawn::Cloud);
+        if pressed(Key::C) {
+            self.release_as(Spawn::Cloud);
         }
-        if palette {
+        if pressed(Key::P) {
             self.settings.palette = self.settings.palette.next();
         }
-        if let Some(attractor) = chosen {
+        let chosen = ATTRACTOR_KEYS
+            .into_iter()
+            .zip(Attractor::ALL)
+            .find(|(key, _)| pressed(*key));
+        if let Some((_, attractor)) = chosen {
             self.select_attractor(attractor);
         }
     }
@@ -320,19 +313,26 @@ impl AttractorApp {
             .map_or(0, |d| d.as_secs());
         self.request_save(
             ctx,
-            PathBuf::from(format!("attractor-{stamp}.png")),
+            save_dir(std::env::current_dir().ok(), std::env::home_dir())
+                .join(format!("attractor-{stamp}.png")),
             AfterSave::KeepRunning,
         );
     }
 
-    fn canvas(&mut self, ui: &mut egui::Ui, dt: f32) {
-        if !self.paused {
-            self.since_seed += dt;
-            let redrop_due = self.redrop_seconds > 0.0 && self.since_seed > self.redrop_seconds;
-            if self.settings.spawn == Spawn::Drop && redrop_due {
-                self.reseed();
-            }
+    /// Releases the drop again when it is due. `elapsed` is the real time since the last frame,
+    /// not the capped simulation step, so slow machines re-drop on time too.
+    fn redrop_when_due(&mut self, elapsed: f32) {
+        if self.paused {
+            return;
         }
+        self.since_seed += elapsed;
+        let due = self.redrop_seconds > 0.0 && self.since_seed > self.redrop_seconds;
+        if self.settings.spawn == Spawn::Drop && due {
+            self.reseed();
+        }
+    }
+
+    fn canvas(&mut self, ui: &mut egui::Ui, dt: f32) {
         let rect = ui.max_rect();
         let response = ui.allocate_rect(rect, egui::Sense::drag());
         if response.dragged() {
@@ -397,7 +397,10 @@ impl AttractorApp {
         painter.text(
             rect.left_bottom() + egui::vec2(20.0, -18.0),
             Align2::LEFT_BOTTOM,
-            "drag orbit · scroll zoom · space pause · D ink drop · C cloud · P palette · 1-6 attractor · S save · H panel",
+            format!(
+                "drag orbit · scroll zoom · space pause · R reseed · D ink drop · C cloud · A rotate · P palette · 1-{} attractor · S save · H panel",
+                Attractor::ALL.len()
+            ),
             FontId::proportional(12.5),
             dim,
         );
@@ -415,10 +418,11 @@ impl AttractorApp {
     }
 
     fn controls(&mut self, ctx: &egui::Context) {
+        let seeded_with = (self.settings.particle_count, self.settings.spawn);
         let frame = egui::Frame::window(&ctx.global_style())
             .fill(Color32::from_rgba_unmultiplied(12, 14, 24, 220))
             .inner_margin(14.0);
-        egui::Window::new("Strange attractors")
+        egui::Window::new(identity::APP_NAME)
             .anchor(Align2::RIGHT_TOP, [-14.0, 14.0])
             .resizable(false)
             .default_width(270.0)
@@ -479,16 +483,16 @@ impl AttractorApp {
                         .logarithmic(true)
                         .text("Exposure"),
                 );
-                let mut respawn_pct = s.respawn * 100.0;
+                let mut inject_pct = s.inject * 100.0;
                 if ui
                     .add(
-                        egui::Slider::new(&mut respawn_pct, 0.0..=2.0)
+                        egui::Slider::new(&mut inject_pct, 0.0..=2.0)
                             .suffix(" %/frame")
                             .text("Inject"),
                     )
                     .changed()
                 {
-                    s.respawn = respawn_pct / 100.0;
+                    s.inject = inject_pct / 100.0;
                 }
                 ui.horizontal(|ui| {
                     ui.label("Palette");
@@ -520,14 +524,14 @@ impl AttractorApp {
                         .on_hover_text("Release every particle from one point (D)")
                         .clicked()
                     {
-                        self.respawn_as(Spawn::Drop);
+                        self.release_as(Spawn::Drop);
                     }
                     if ui
                         .button("Scatter")
                         .on_hover_text("Fill the space around the attractor (C)")
                         .clicked()
                     {
-                        self.respawn_as(Spawn::Cloud);
+                        self.release_as(Spawn::Cloud);
                     }
                     if ui
                         .button("Save PNG")
@@ -544,37 +548,15 @@ impl AttractorApp {
                             attractor: self.settings.attractor,
                             ..Settings::default()
                         };
+                        self.redrop_seconds = DEFAULT_REDROP_SECONDS;
                     }
                 });
                 ui.separator();
                 identity::about_footer(ui, &self.gpu_label);
             });
-    }
-
-    fn probe_frames(&mut self, ctx: &egui::Context) {
-        let rendered = self.rendered.load(Ordering::Relaxed);
-        let Some(probe) = &mut self.debug_frames else {
-            return;
-        };
-        let completed = probe.gpu_completed.load(Ordering::Relaxed);
-        let info = ctx.input(|i| i.viewport().clone());
-        let started = *probe.started.get_or_insert_with(Instant::now);
-        let now = started.elapsed().as_secs_f64();
-        probe.ui_passes += 1;
-        if now - probe.second_start >= 1.0 {
-            eprintln!(
-                "t={now:6.1}s ui_passes={:5} rendered={:5} gpu_done={:5} gpu_backlog={:5} occluded={:?} focused={:?}",
-                probe.ui_passes,
-                rendered.wrapping_sub(probe.rendered_at_start),
-                completed.wrapping_sub(probe.completed_at_start),
-                rendered.wrapping_sub(completed),
-                info.occluded,
-                info.focused,
-            );
-            probe.second_start = now;
-            probe.ui_passes = 0;
-            probe.rendered_at_start = rendered;
-            probe.completed_at_start = completed;
+        // A new count needs new particles, and "Defaults" can change the spawn mode.
+        if seeded_with != (self.settings.particle_count, self.settings.spawn) {
+            self.reseed();
         }
     }
 
@@ -596,8 +578,13 @@ impl eframe::App for AttractorApp {
         let ctx = ui.ctx().clone();
         let (dt, raw_dt) = ctx.input(|i| (i.stable_dt.min(MAX_FRAME_DT), i.unstable_dt));
         self.track_fps(raw_dt);
-        self.probe_frames(&ctx);
+        let viewport = ctx.input(|i| i.viewport().clone());
+        if let Some(probe) = &mut self.debug_frames {
+            let rendered = self.rendered.load(Ordering::Relaxed);
+            probe.tick(rendered, viewport.occluded, viewport.focused);
+        }
         self.handle_shortcuts(&ctx);
+        self.redrop_when_due(raw_dt);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::BLACK))
             .show(ui, |ui| self.canvas(ui, dt));
@@ -605,154 +592,35 @@ impl eframe::App for AttractorApp {
             self.controls(&ctx);
         }
         self.finish_save(&ctx);
-        if let Some(capture) = self.auto_capture.take_if(|c| self.frame >= c.after_frames) {
+        // While an interactive save is pending, keep the capture for a later frame.
+        if self.saving.is_none()
+            && let Some(capture) = self.auto_capture.take_if(|c| self.frame >= c.after_frames)
+        {
             self.request_save(&ctx, capture.path, AfterSave::Close);
         }
         self.frame = self.frame.wrapping_add(1);
         ctx.request_repaint();
-        let now = ctx.input(|i| i.time);
-        self.stats.record(
-            raw_dt,
-            now,
-            started.elapsed().as_secs_f32(),
-            frame.info().cpu_usage,
-        );
+        self.stats.record(FrameSample {
+            interval: raw_dt,
+            at: ctx.input(|i| i.time),
+            ui_cpu: started.elapsed().as_secs_f32(),
+            frame_cpu: frame.info().cpu_usage,
+            occluded: viewport.occluded == Some(true),
+        });
     }
 }
 
-/// Per-second counters for `STRANGE_ATTRACTORS_DEBUG_FRAMES`.
-#[derive(Debug, Default)]
-struct FrameProbe {
-    /// Wall clock from the first `ui()` pass.
-    started: Option<Instant>,
-    second_start: f64,
-    ui_passes: u32,
-    rendered_at_start: u32,
-    /// Frames the GPU has finished, counted by `Queue::on_submitted_work_done`.
-    gpu_completed: Arc<AtomicU32>,
-    completed_at_start: u32,
-}
-
-/// Frame timings for `--capture`, which prints a summary when it saves: a built-in benchmark.
-#[derive(Debug, Default)]
-struct FrameStats {
-    /// Wall time between frames, in seconds.
-    interval: Vec<f32>,
-    /// egui's clock at each frame, in seconds, to place the hitches in time.
-    at: Vec<f64>,
-    /// CPU time inside `App::ui`.
-    ui_cpu: Vec<f32>,
-    /// eframe's CPU time for the whole previous frame (ui, tessellation, GPU submission).
-    frame_cpu: Vec<f32>,
-}
-
-impl FrameStats {
-    /// Frames ignored at start-up, while shaders compile and buffers are created.
-    const IGNORE: usize = 120;
-    /// Enough for minutes of 120 Hz without growing unbounded.
-    const CAPACITY: usize = 1 << 16;
-    /// A frame slower than this is a hitch: six refreshes at 120 Hz.
-    const HITCH_MS: f32 = 50.0;
-    /// One refresh of a 120 Hz display, the histogram's bucket width.
-    const REFRESH_MS: f32 = 1000.0 / 120.0;
-
-    fn record(&mut self, interval: f32, at: f64, ui_cpu: f32, frame_cpu: Option<f32>) {
-        if self.interval.len() >= Self::CAPACITY + Self::IGNORE {
-            return;
+/// Where interactive saves go: the current directory. An app started from Finder has the
+/// filesystem root there, which is not writable, so those go to Pictures (or home) instead.
+fn save_dir(cwd: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    let at_root = cwd.is_none_or(|dir| dir.parent().is_none());
+    match home {
+        Some(home) if at_root => {
+            let pictures = home.join("Pictures");
+            if pictures.is_dir() { pictures } else { home }
         }
-        self.interval.push(interval);
-        self.at.push(at);
-        self.ui_cpu.push(ui_cpu);
-        self.frame_cpu.push(frame_cpu.unwrap_or(f32::NAN));
+        _ => PathBuf::new(),
     }
-
-    fn summary(&self) -> String {
-        let describe = |name: &str, samples: &[f32]| {
-            let mut ms: Vec<f32> = samples
-                .iter()
-                .skip(Self::IGNORE)
-                .filter(|v| v.is_finite())
-                .map(|v| v * 1000.0)
-                .collect();
-            if ms.is_empty() {
-                return format!("{name:>10}: no samples");
-            }
-            ms.sort_by(f32::total_cmp);
-            let at = |q: f32| ms[percentile_index(ms.len(), q)];
-            format!(
-                "{name:>10}: median {:6.2} ms   p95 {:6.2} ms   max {:6.2} ms",
-                at(0.5),
-                at(0.95),
-                at(1.0)
-            )
-        };
-        let mut intervals: Vec<f32> = self
-            .interval
-            .iter()
-            .skip(Self::IGNORE)
-            .map(|v| v * 1000.0)
-            .collect();
-        // Buckets of whole 120 Hz refreshes: 1, 2, 3, 4-5, 6+ (the last are the hitches).
-        let mut buckets = [0_usize; 5];
-        for ms in &intervals {
-            let refreshes = (ms / Self::REFRESH_MS).round();
-            let bucket = match refreshes {
-                r if r <= 1.0 => 0,
-                r if r <= 2.0 => 1,
-                r if r <= 3.0 => 2,
-                r if r <= 5.0 => 3,
-                _ => 4,
-            };
-            buckets[bucket] += 1;
-        }
-        let hitches: Vec<String> = self
-            .interval
-            .iter()
-            .zip(&self.at)
-            .enumerate()
-            .skip(Self::IGNORE)
-            .filter(|(_, (dt, _))| **dt * 1000.0 > Self::HITCH_MS)
-            .take(12)
-            .map(|(i, (dt, t))| format!("#{i}@{t:.2}s={:.0}ms", dt * 1000.0))
-            .collect();
-        intervals.sort_by(f32::total_cmp);
-        let median = intervals.get(intervals.len() / 2).copied().unwrap_or(0.0);
-        let max_ms = intervals.last().copied().unwrap_or(0.0);
-        // A window the compositor isn't showing is neither vsync-paced nor representative.
-        let verdict = if intervals.is_empty() {
-            "INVALID: no frames recorded"
-        } else if max_ms > 1000.0 || median < 0.8 * Self::REFRESH_MS {
-            "INVALID: the window was probably hidden or occluded; rerun with it visible"
-        } else {
-            "valid"
-        };
-        format!(
-            "{}\n{}\n{}\n refreshes: 1:{} 2:{} 3:{} 4-5:{} 6+:{}  (frames by interval, in 120 Hz refreshes)\n   hitches: {}\n   verdict: {verdict}",
-            describe("interval", &self.interval),
-            describe("ui() cpu", &self.ui_cpu),
-            describe("frame cpu", &self.frame_cpu),
-            buckets[0],
-            buckets[1],
-            buckets[2],
-            buckets[3],
-            buckets[4],
-            if hitches.is_empty() {
-                "none".to_owned()
-            } else {
-                hitches.join(" ")
-            },
-        )
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
-    reason = "q is in 0..=1 and len is a frame count far below 2^24"
-)]
-fn percentile_index(len: usize, q: f32) -> usize {
-    (((len - 1) as f32) * q.clamp(0.0, 1.0)).round() as usize
 }
 
 /// A clickable gradient strip previewing a palette from slow (left) to fast (right).
@@ -789,4 +657,24 @@ fn palette_swatch(ui: &mut egui::Ui, current: &mut Palette, palette: Palette) {
 )]
 fn to_px(v: f32) -> u32 {
     v.round().max(0.0) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_leave_the_filesystem_root_for_home() {
+        let home = std::env::temp_dir().join("strange-attractors-no-such-home");
+        let root = std::env::temp_dir()
+            .ancestors()
+            .last()
+            .map(std::path::Path::to_path_buf);
+        assert_eq!(save_dir(root, Some(home.clone())), home);
+        // Relative: the note then shows just the file name.
+        assert_eq!(
+            save_dir(Some(std::env::temp_dir()), Some(home)),
+            PathBuf::new()
+        );
+    }
 }

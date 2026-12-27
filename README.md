@@ -35,9 +35,10 @@ cargo run --release -- --attractor lorenz --palette ember --particles 2097152
 |---|---|
 | drag / scroll or pinch | orbit / zoom |
 | `1`-`6` | choose the attractor |
+| `R` | reseed in the current mode |
 | `D` / `C` | ink drop / scatter cloud |
 | `Space`, `A`, `P` | pause, auto-rotate, next palette |
-| `S` | save the window as `attractor-<time>.png` |
+| `S` | save the window as `attractor-<time>.png`, in the current directory (in `~/Pictures` when started from Finder) |
 | `H` | hide the panel |
 
 ### Images without the UI
@@ -55,7 +56,8 @@ cargo run --release -- --capture window.png --frames 600
 - a histogram of intervals counted in 120 Hz refreshes;
 - the first frames slower than 50 ms;
 - a verdict. A run is marked invalid when the window wasn't on screen, because macOS doesn't
-  vsync-pace a hidden window.
+  vsync-pace a hidden window. The first 120 frames are start-up and are not measured, so a run
+  needs more than that.
 
 `STRANGE_ATTRACTORS_DEBUG_FRAMES=1` prints, once a second, the `ui()` passes, the frames that
 reached the GPU callback, GPU completions, and the window state egui sees.
@@ -69,27 +71,32 @@ reached the GPU callback, GPU completions, and the window state egui sees.
 | `src/scene.rs` | Turns `Settings` and the camera into one frame's uniforms (shared by window and PNG) |
 | `src/attractor.rs` | Equations, coefficients and measured framing constants |
 | `src/app.rs` | eframe app; drives `GpuSim` from an `egui_wgpu` paint callback |
+| `src/stats.rs` | Frame timings: the `--capture` summary and the debug probe |
 | `src/headless.rs` | `--screenshot`: the same `GpuSim` on its own wgpu device |
 
 Each frame:
-1. `simulate` advances every particle by `rate × speed × dt` of simulated time, in 4 or more
-   RK4 substeps, and stores its speed for colouring.
+1. `simulate` advances every particle by `rate × speed × dt` of simulated time, in RK4
+   substeps (4 at normal speed, up to 12 at the fastest), and stores its speed for colouring.
 2. A fullscreen pass multiplies the `Rgba16Float` history by the trail factor, using the blend
    constant.
 3. Particles are drawn as additive points. Colour is a cosine palette indexed by
    `speed / (speed + median speed)`. Brightness is normalised for particle count, resolution
    and trail length, so changing those sliders does not change the exposure.
+   When single splats would be too faint for 16-bit floats, a random share of the particles is
+   drawn each frame, each brighter.
 4. `composite_fs` tonemaps (`1 - exp(-x)`), adds a soft glow and vignette, and dithers in gamma
    space.
 
 Each attractor's centre, scale and median speed were measured by integrating 4,000
-trajectories. A unit test checks those constants against a CPU copy of the shader's equations.
+trajectories; Rössler's centre was then lowered by hand to suit its flat disc. Unit tests check
+the framing and the median speed against a CPU copy of the shader's equations.
 
 ## Checks
 
-`cargo test` runs 19 tests. They parse and validate the WGSL with naga and check the Rust
+`cargo test` needs no GPU. The tests parse and validate the WGSL with naga and check the Rust
 `Params` struct field by field against the shader's uniform layout. They also integrate every
-attractor to check it stays bounded, and cover the camera, palettes, settings maths and CLI.
+attractor to check it stays bounded, and cover the camera, palettes, settings maths, frame
+statistics and CLI.
 
 The project was scaffolded with `ohmyrust new egui` and uses its strict lints.
 
@@ -114,15 +121,14 @@ Windows SmartScreen warns about the unsigned `.exe` in the same way.
 ## Where it runs
 
 Tested on macOS 27 on an Apple M5 Pro (Metal), natively and as Intel code under Rosetta. The
-Linux release binaries are tested headless,
-on Mesa's software Vulkan (lavapipe) in Debian 12 containers; their window path and the Windows
-build have not been run.
+Windows build is tested in a VMware Windows 11 VM. The Linux release binaries are tested headless,
+on Mesa's software Vulkan (lavapipe) in Debian 12 containers; their window path has not been run.
 
 | Platform | Status | Notes |
 |---|---|---|
 | macOS (Apple Silicon, Intel) | Runs | Metal. One universal `.app`, built for macOS 11 and later; only macOS 27 is tested. |
 | Windows 10/11 (x64) | Runs | DX12, Vulkan or OpenGL; tested in a VMware Windows 11 VM. Started from a terminal, the release build prints there, but the prompt returns at once, before the output. ARM64 Windows runs the x64 build under emulation. |
-| Linux (x86-64, ARM64), X11 or Wayland | Headless render tested | Vulkan driver needed (Mesa RADV/ANV, NVIDIA). glibc 2.31 or newer (Debian 11, Ubuntu 20.04). |
+| Linux (x86-64, ARM64), X11 or Wayland | Headless render tested | Needs a Vulkan driver (Mesa RADV/ANV, NVIDIA) or desktop OpenGL 4.3. glibc 2.31 or newer (Debian 11, Ubuntu 20.04). |
 | Browser | Not as-is | The renderer would work on WebGPU, but the app uses `std::fs`, `SystemTime` and `pollster`, and has no web entry point. WebGL2 can't run it. |
 | iOS / Android | No | No mobile entry point; eframe doesn't target iOS. |
 

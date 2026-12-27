@@ -8,7 +8,7 @@ drives it. Built on eframe 0.38 / wgpu 30. See README.md for usage and architect
 
 ```sh
 cargo build --release                       # binary: target/release/strange-attractors
-cargo test                                  # 20 tests, no GPU needed (naga validates the WGSL)
+cargo test                                  # no GPU needed (naga validates the WGSL)
 ohmyrust gate --receipt                     # audit, fmt, clippy -D warnings, nextest, deny, machete
 target/release/strange-attractors --screenshot out.png --attractor lorenz   # offscreen render
 target/release/strange-attractors --capture out.png --frames 1200           # real window + timings
@@ -35,10 +35,12 @@ target/release/strange-attractors --capture out.png --frames 1200           # re
   both together.
 - Centre, scale, `rate` and `speed_ref` per attractor were measured by integrating 4,000
   trajectories (0.5–99.5th percentile box, median speed). Re-measure rather than guess when
-  adding one; `every_attractor_stays_in_frame` must pass from both start points.
+  adding one; `every_attractor_stays_in_frame` must pass from both start points, and
+  `speed_ref_is_near_the_median_speed` must pass too.
 - Brightness is normalised by particle count, pixel count and `1 - trail`, so sliders don't
   change the exposure. `MAX_TRAIL` is 0.95, because Rgba16Float cannot resolve smaller
-  per-frame additions.
+  per-frame additions. For the same reason `scene::splat_for` never makes a splat fainter than
+  `MIN_SPLAT`; it lowers `draw_share` instead, and the vertex shader skips the rest.
 - The `naga` dev-dependency must be the same version as wgpu's own naga (`cargo tree -i naga`).
 
 ## Code rules (BeautifulRust lints, enforced by clippy)

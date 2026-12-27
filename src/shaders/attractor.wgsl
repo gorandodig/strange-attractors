@@ -27,13 +27,14 @@ struct Params {
     kind: u32,
     count: u32,
     seed: u32,
-    respawn: f32,
+    inject: f32,
     intensity: f32,
     speed_ref: f32,
     exposure: f32,
     encode_srgb: u32,
+    // Share of the particles drawn each frame; see `splat_for` in scene.rs.
+    draw_share: f32,
     pad0: u32,
-    pad1: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -47,7 +48,8 @@ struct Params {
 const TAU: f32 = 6.28318530718;
 // A particle further than this (squared, in normalised units) has escaped and is respawned.
 const ESCAPE_RADIUS_SQ: f32 = 36.0;
-const RESPAWN_SALT: u32 = 0xa511e9b3u;
+const INJECT_SALT: u32 = 0xa511e9b3u;
+const DRAW_SALT: u32 = 0x63d83595u;
 // A particle slower than this share of the attractor's median speed has settled onto a stable
 // equilibrium (Aizawa has one at (0, 0, -1.105), beside its chaotic attractor). It would never
 // move again, and every such particle lands on the same pixel, where additive blends serialise
@@ -143,7 +145,7 @@ fn simulate(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // A small random share of particles is re-injected at the spawn point every frame, which
     // draws a continuous dye stream through the flow.
-    var escaped = unit_float(hash2(i, params.seed ^ RESPAWN_SALT)) < params.respawn;
+    var escaped = unit_float(hash2(i, params.seed ^ INJECT_SALT)) < params.inject;
     var p = particles[i].xyz;
     let h = params.step_h;
     for (var s = 0u; s < params.substeps && !escaped; s += 1u) {
@@ -171,6 +173,12 @@ struct ParticleOut {
 
 @vertex
 fn particle_vs(@builtin(vertex_index) index: u32) -> ParticleOut {
+    var out: ParticleOut;
+    // Skipped this frame: put the point beyond the far plane, where it is clipped.
+    if unit_float(hash2(index, params.seed ^ DRAW_SALT)) >= params.draw_share {
+        out.clip = vec4(0.0, 0.0, 2.0, 1.0);
+        return out;
+    }
     let particle = particles_in[index];
     let local = (particle.xyz - params.center_scale.xyz) * params.center_scale.w;
     // Attractors are usually drawn with z up; the camera's up axis is y.
@@ -178,7 +186,6 @@ fn particle_vs(@builtin(vertex_index) index: u32) -> ParticleOut {
     // Normalised speed: 0 at rest, 0.5 at the attractor's median speed, towards 1 when fast.
     let t = particle.w / (particle.w + params.speed_ref);
     let rgb = params.pal_a.rgb + params.pal_b.rgb * cos(TAU * (params.pal_c.rgb * t + params.pal_d.rgb));
-    var out: ParticleOut;
     out.clip = params.view_proj * vec4(world, 1.0);
     out.color = max(rgb, vec3(0.0)) * params.intensity * (0.5 + t);
     return out;

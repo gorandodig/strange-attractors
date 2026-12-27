@@ -7,11 +7,16 @@ use std::borrow::Cow;
 
 use eframe::wgpu;
 
+use crate::error::AppError;
+
 pub const SHADER_SOURCE: &str = include_str!("shaders/attractor.wgsl");
 const WORKGROUP_SIZE: u32 = 256;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// One `vec4<f32>` per particle: position in xyz, speed in w.
 const PARTICLE_STRIDE: u64 = 16;
+const PARAMS_SIZE: u64 = size_of::<Params>() as u64;
+/// Largest target side requested from the device: eframe's own choice, for 4K+ displays.
+pub const MAX_TEXTURE_SIDE: u32 = 8192;
 
 /// Uniforms for every entry point. Mirrors `struct Params` in the shader.
 #[repr(C)]
@@ -32,13 +37,13 @@ pub struct Params {
     pub kind: u32,
     pub count: u32,
     pub seed: u32,
-    pub respawn: f32,
+    pub inject: f32,
     pub intensity: f32,
     pub speed_ref: f32,
     pub exposure: f32,
     pub encode_srgb: u32,
+    pub draw_share: f32,
     pub pad0: u32,
-    pub pad1: u32,
 }
 
 /// Everything the GPU needs for one frame, captured on the UI thread.
@@ -89,17 +94,17 @@ pub struct GpuSim {
 /// Fails with a readable message on adapters this renderer cannot use, instead of letting
 /// pipeline creation panic. It needs compute shaders and storage buffers in the vertex stage,
 /// which rules out WebGL2 and most OpenGL / GLES drivers.
-pub fn check_support(adapter: &wgpu::Adapter) -> Result<(), String> {
+pub fn check_support(adapter: &wgpu::Adapter) -> Result<(), AppError> {
     let needed = wgpu::DownlevelFlags::COMPUTE_SHADERS | wgpu::DownlevelFlags::VERTEX_STORAGE;
     if adapter.get_downlevel_capabilities().flags.contains(needed) {
         return Ok(());
     }
     let info = adapter.get_info();
-    Err(format!(
+    Err(AppError::Gpu(format!(
         "{} ({:?}) has no compute shaders or no vertex-stage storage buffers; \
-         Strange attractors needs a Vulkan, Metal, DX12 or WebGPU adapter",
+         Strange attractors needs a Vulkan, Metal, DX12, WebGPU or desktop OpenGL 4.3 adapter",
         info.name, info.backend
-    ))
+    )))
 }
 
 /// eframe's default wgpu setup, except for the device limits (see [`required_limits`]).
@@ -124,16 +129,15 @@ pub fn required_limits(backend: wgpu::Backend) -> wgpu::Limits {
         wgpu::Backend::Gl => wgpu::Limits::downlevel_defaults(),
         _ => wgpu::Limits::default(),
     };
-    // eframe's own choice: a surface-sized depth buffer on 4K+ displays.
     wgpu::Limits {
-        max_texture_dimension_2d: 8192,
+        max_texture_dimension_2d: MAX_TEXTURE_SIDE,
         ..base
     }
 }
 
 /// Fails with a readable message when a device's limits are below what the pipelines use;
 /// wgpu would otherwise report it by panicking during pipeline creation.
-pub fn check_limits(limits: &wgpu::Limits) -> Result<(), String> {
+pub fn check_limits(limits: &wgpu::Limits) -> Result<(), AppError> {
     let max_particles = u64::from(crate::scene::MAX_PARTICLES);
     let workgroup = u64::from(WORKGROUP_SIZE);
     let needs = [
@@ -165,9 +169,9 @@ pub fn check_limits(limits: &wgpu::Limits) -> Result<(), String> {
     ];
     match needs.iter().find(|(_, have, need)| have < need) {
         None => Ok(()),
-        Some((name, have, need)) => Err(format!(
+        Some((name, have, need)) => Err(AppError::Gpu(format!(
             "the GPU device allows {have} {name}, Strange attractors needs {need}"
-        )),
+        ))),
     }
 }
 
@@ -178,7 +182,7 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: false,
-            min_binding_size: wgpu::BufferSize::new(size_of::<Params>() as u64),
+            min_binding_size: wgpu::BufferSize::new(PARAMS_SIZE),
         },
         count: None,
     }
@@ -209,6 +213,30 @@ fn storage_entry(
     }
 }
 
+fn begin_hdr_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: &str,
+    hdr: &HdrTarget,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &hdr.view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    })
+}
+
 impl GpuSim {
     /// `target_format` is the format `composite` draws into.
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
@@ -218,7 +246,7 @@ impl GpuSim {
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("params"),
-            size: size_of::<Params>() as u64,
+            size: PARAMS_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -411,16 +439,17 @@ impl GpuSim {
             return;
         };
         let groups = count.div_ceil(WORKGROUP_SIZE);
-        if reset {
-            // Seeding gets its own submit. The caller's encoder may never run: egui-wgpu
-            // drops a frame's encoder when the OS gives it no surface texture (for example
-            // while the window is still being shown). A lost seed leaves every particle at
-            // the zero-initialised origin, and nothing re-seeds until the next reset.
-            let mut seed = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("seed particles"),
+        if reset || new_target {
+            // Seeding and clearing the trails get their own submit. The caller's encoder may
+            // never run: egui-wgpu drops a frame's encoder when the OS gives it no surface
+            // texture (for example while the window is still being shown). A lost seed leaves
+            // every particle at the zero-initialised origin, a lost clear leaves the old
+            // trails, and nothing repeats either until the next reset.
+            let mut once = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("reset"),
             });
-            {
-                let mut pass = seed.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            if reset {
+                let mut pass = once.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("seed particles"),
                     timestamp_writes: None,
                 });
@@ -428,7 +457,13 @@ impl GpuSim {
                 pass.set_pipeline(&self.reset_pipeline);
                 pass.dispatch_workgroups(groups, 1, 1);
             }
-            queue.submit([seed.finish()]);
+            drop(begin_hdr_pass(
+                &mut once,
+                "clear trails",
+                hdr,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            ));
+            queue.submit([once.finish()]);
         }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -442,28 +477,13 @@ impl GpuSim {
             }
         }
 
-        let keep_history = !(reset || new_target) && inputs.trail > 0.0;
+        let keep_history = inputs.trail > 0.0;
         let load = if keep_history {
             wgpu::LoadOp::Load
         } else {
             wgpu::LoadOp::Clear(wgpu::Color::BLACK)
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("accumulate"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &hdr.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
+        let mut pass = begin_hdr_pass(encoder, "accumulate", hdr, load);
         if keep_history {
             let t = f64::from(inputs.trail);
             pass.set_pipeline(&self.fade_pipeline);
@@ -600,7 +620,7 @@ mod tests {
     fn webgl2_limits_are_refused_with_a_message() {
         // What eframe requests for GL adapters by default; it crashed the app in a VM.
         let err = check_limits(&wgpu::Limits::downlevel_webgl2_defaults());
-        assert!(err.is_err_and(|e| e.contains("storage buffers per shader stage")));
+        assert!(err.is_err_and(|e| e.to_string().contains("storage buffers per shader stage")));
     }
 
     fn parse_and_validate() -> naga::Module {
@@ -664,13 +684,13 @@ mod tests {
             ("kind", offset_of!(Params, kind)),
             ("count", offset_of!(Params, count)),
             ("seed", offset_of!(Params, seed)),
-            ("respawn", offset_of!(Params, respawn)),
+            ("inject", offset_of!(Params, inject)),
             ("intensity", offset_of!(Params, intensity)),
             ("speed_ref", offset_of!(Params, speed_ref)),
             ("exposure", offset_of!(Params, exposure)),
             ("encode_srgb", offset_of!(Params, encode_srgb)),
+            ("draw_share", offset_of!(Params, draw_share)),
             ("pad0", offset_of!(Params, pad0)),
-            ("pad1", offset_of!(Params, pad1)),
         ];
         assert_eq!(members.len(), rust.len());
         for (member, (name, offset)) in members.iter().zip(rust) {

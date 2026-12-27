@@ -7,6 +7,7 @@ RUN apt-get update \
       gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
       gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
       gcc-mingw-w64-x86-64 \
+      zip \
  && rm -rf /var/lib/apt/lists/*
 
 # The bullseye image stopped updating at Debian 11's end of life; follow current stable.

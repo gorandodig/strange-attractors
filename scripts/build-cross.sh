@@ -31,7 +31,7 @@ for target in "${targets[@]}"; do
     *windows*)
       cp "$root/target/cross/$target/release/strange-attractors.exe" "$stage/"
       rm -f "$stage.zip"
-      (cd "$dist" && zip -qr "$name.zip" "$name")
+      docker run --rm -v "$dist":/dist -w /dist "$image" zip -qr "$name.zip" "$name"
       echo "$stage.zip"
       ;;
     *)
